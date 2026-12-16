@@ -143,10 +143,8 @@ class Run:
             if not workspace.is_dir():
                 raise AgentError(f"workspace not found: {workspace}")
             before = fingerprint(workspace, (self.folder,))
-            digest = hashlib.sha256(repr(sorted(before.items())).encode()).hexdigest()
-            if state.workspace_digest and state.workspace_digest != digest:
-                self.echo("! The workspace changed since this run started: the agents will not all see the same files.")
-            state.workspace_digest = state.workspace_digest or digest
+            if not self._snapshot.is_dir():
+                self._take_snapshot(workspace, before)
 
         task = (self.folder / "prompt.md").read_text(encoding="utf-8")
         todo = [
@@ -166,7 +164,24 @@ class Run:
             if changed:
                 shown = ", ".join(changed[:5]) + (f" and {len(changed) - 5} more" if len(changed) > 5 else "")
                 self.echo(f"! Files changed in the original workspace during the run (by you or by an agent): {shown}")
-        return ready and (state.judge is None or state.judge.status == DONE)
+        complete = ready and (state.judge is None or state.judge.status == DONE)
+        if complete and self._snapshot.is_dir():
+            remove_tree(self._snapshot)
+        return complete
+
+    def _take_snapshot(self, workspace: Path, files: dict[str, tuple[int, int]]) -> None:
+        """Freeze the workspace: an agent started hours later must see the same files as the first one."""
+        digest = hashlib.sha256(repr(sorted(files.items())).encode()).hexdigest()
+        if self.state.workspace_digest and self.state.workspace_digest != digest:
+            self.echo("! The workspace changed since the reports were written: the judge will see the new files.")
+        partial = self.folder / "workspace.partial"
+        if partial.exists():
+            remove_tree(partial)
+        for note in copy_tree(workspace, partial, (self.folder,)):
+            self.echo(f"  {note}")
+        partial.rename(self._snapshot)
+        self.state.workspace_digest = digest
+        self.save()
 
     def _judge(self, task: str, has_workspace: bool) -> None:
         state = self.state
@@ -252,8 +267,7 @@ class Run:
         workdir = new_private_dir()
         try:
             if self.state.workspace:
-                for note in copy_tree(Path(self.state.workspace), workdir, (self.folder,)):
-                    self.echo(f"  {step.name}: {note}")
+                copy_tree(self._snapshot, workdir)
         except BaseException:
             remove_tree(workdir)  # never resume on half a copy
             raise
@@ -312,6 +326,10 @@ class Run:
         return path.read_text(encoding="utf-8-sig", errors="replace").strip()
 
     # ---------------------------------------------------------------- helpers
+
+    @property
+    def _snapshot(self) -> Path:
+        return self.folder / "workspace"
 
     @property
     def final_path(self) -> Path:

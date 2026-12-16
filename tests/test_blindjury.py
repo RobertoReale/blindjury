@@ -115,6 +115,20 @@ class RunTests(TempCase):
         self.assertNotIn("reviewer-2 started", screen)
         self.assertEqual(self.call("resume", str(self.out))[0], 0)
 
+    def test_agents_started_later_see_the_same_files(self) -> None:
+        self.start("reply", "look", "-j", "look", "-w", str(self.project), "--only", "1")
+        (self.project / "data.txt").unlink()
+        (self.project / "late.txt").touch()
+        code, screen = self.call("resume", str(self.out))
+        self.assertEqual(code, 0, screen)
+        for report in ("reviewer-2/report.md", "judge/report.md"):
+            seen = json.loads(self.read(report))["files"]
+            self.assertIn("data.txt", seen)
+            self.assertNotIn("late.txt", seen)
+        self.assertFalse((self.out / "workspace").exists())
+        _, screen = self.call("judge", str(self.out), "-j", "look")
+        self.assertIn("The workspace changed", screen)
+
     def test_timeout_stops_the_children_too(self) -> None:
         code, screen = self.start("hang", "reply", "-t", "0.03")
         self.assertEqual(code, cli.INCOMPLETE)

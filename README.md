@@ -28,7 +28,8 @@ letting one of them run the show means it ends up judging its own work. blindjur
   votes, and to list what it discarded and why.
 - **Nothing shortened.** Long reports reach the judge as files, in full.
 - **Interruptions are normal.** If an agent hits a usage limit, `blindjury resume` repeats only what is
-  missing, and the agent continues its own unfinished report.
+  missing, and the agent continues its own unfinished report. Your folder is frozen when the run starts, so an
+  agent that begins hours later still sees the same files.
 
 ## Install
 

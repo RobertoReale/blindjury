@@ -29,7 +29,8 @@ due dirige il lavoro finisce per giudicare sé stesso. blindjury tiene separati 
   affermazioni invece di contare i voti, e di elencare che cosa ha scartato e perché.
 - **Niente tagli.** I report lunghi arrivano al giudice come file, per intero.
 - **Le interruzioni sono previste.** Se un agente esaurisce la quota, `blindjury resume` rifà solo ciò che
-  manca, e l'agente riprende il report che aveva iniziato.
+  manca, e l'agente riprende il report che aveva iniziato. La cartella viene fotografata all'inizio: un agente
+  che parte ore dopo vede comunque gli stessi file.
 
 ## Installazione
 
