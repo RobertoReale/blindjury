@@ -145,6 +145,8 @@ def build_launch(spec: Spec, access: str, custom: Custom) -> Launch:
         # agy takes the prompt as an argument; a file avoids the length limit of Windows command lines.
         argv = [program, "-p", f"Read the file {PROMPT_FILE} in the current folder and do what it says."]
         argv += ["--output-format", "json", "--disable-slash-commands"]
+        # A spent quota must stop the agent, not move on to the AI credits the user paid for.
+        argv += ["--settings", '{"useG1Credits": false}']
         argv += ["--dangerously-skip-permissions"] if full else ["--mode", "plan", "--sandbox"]
         argv += ["--model", spec.model] if spec.model else []
         argv += ["--effort", spec.effort] if spec.effort else []

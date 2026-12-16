@@ -263,6 +263,7 @@ class AgentTests(unittest.TestCase):
             commands = {name: agents.build_launch(Spec(name), "read", {}).argv for name in agents.BUILTIN}
         self.assertNotIn("Bash", " ".join(commands["claude"]))
         self.assertNotIn("--dangerously-skip-permissions", commands["agy"])
+        self.assertIn('{"useG1Credits": false}', commands["agy"])
         self.assertIn("read-only", commands["codex"])
         self.assertNotIn("yolo", commands["gemini"])
 
