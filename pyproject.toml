@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "blindjury"
+description = "Give the same prompt to two AI agents, blind to each other, and let a third one judge their reports."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Roberto Reale" }]
+keywords = ["ai", "llm", "claude-code", "antigravity", "codex", "code-review", "llm-judge"]
+classifiers = [
+    "Environment :: Console",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+]
+dynamic = ["version"]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/RobertoReale/blindjury"
+
+[project.scripts]
+blindjury = "blindjury.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "blindjury.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
