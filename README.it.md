@@ -1,5 +1,7 @@
 # blindjury
 
+[![CI](https://github.com/RobertoReale/blindjury/actions/workflows/ci.yml/badge.svg)](https://github.com/RobertoReale/blindjury/actions/workflows/ci.yml)
+
 Dai lo stesso prompt a due agenti IA che non vedono l'uno il lavoro dell'altro, poi un terzo controlla i due
 report e scrive la risposta finale.
 
@@ -109,7 +111,7 @@ Ctrl+C.
 | `gemini` | [Gemini CLI](https://github.com/google-gemini/gemini-cli) | Non ancora |
 
 Il resto (esecuzione in parallelo, limiti di tempo, interruzione, ripresa, giudizio) è coperto da test
-automatici con un agente simulato, sia su Windows sia su Linux. Le segnalazioni sugli altri programmi sono
+automatici con un agente simulato su Windows, Linux e macOS. Le segnalazioni sugli altri programmi sono
 benvenute.
 
 ### Aggiungerne un altro
