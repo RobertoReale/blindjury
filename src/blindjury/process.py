@@ -55,7 +55,9 @@ class Process:
             for sig in (signal.SIGTERM, signal.SIGKILL):
                 try:
                     os.killpg(self._popen.pid, sig)
-                except ProcessLookupError:
+                except (ProcessLookupError, PermissionError):
+                    # macOS answers EPERM, not ESRCH, when only zombies are left in the group:
+                    # the program ended just as it was being stopped.
                     break
                 try:
                     self._popen.wait(timeout=3)

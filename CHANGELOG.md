@@ -12,6 +12,7 @@
   comes back at the end.
 - Temporary folders that a leftover process keeps locked are deleted again for a few seconds, then at the
   end of the run and at every `resume`, instead of being left in the temporary folder.
+- macOS: an agent that ends just as its timeout stops it no longer stops the run with `PermissionError`.
 
 ## 0.1.1 - 2026-12-16
 
