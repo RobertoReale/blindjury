@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 REPORT_FILE = "BLINDJURY_REPORT.md"
 REPORTS_DIR = "blindjury-reports"
 END_MARK = "<!-- blindjury: end of report -->"
@@ -27,7 +29,39 @@ Write the final answer to the task in the language of the task, in the format it
 - **Not verified**: what you could not check.
 
 For every point say whether it comes from report A, B, or more than one.
+
+End with a section "Issue index", the very last one. A program reads it, so use exactly this form, one line
+per verified issue (defect, error, risk) and nothing else in the section:
+ISSUE | <ID> | <P0, P1, P2 or P3> | <where: the file, component or project>
+P0 is critical, P1 high, P2 medium, P3 low. Every ID is unique, has no spaces, and is the one used in the
+rest of your answer. When the answer contains no issues, the section holds the single line: ISSUE | none
 """
+
+# One line of the index: `ISSUE | SE-01 | P1 | strategia-esame`, also inside a list or a table.
+_ISSUE_LINE = re.compile(
+    r"^[\s>*|-]*ISSUE\s*\|\s*`?([^\s|`]+)`?\s*\|\s*`?(P[0-3])`?\s*\|\s*([^|\n]*?)\s*\|?\s*$", re.MULTILINE
+)
+_NO_ISSUES = re.compile(r"^[\s>*|-]*ISSUE\s*\|\s*none\s*\|?\s*$", re.MULTILINE | re.IGNORECASE)
+
+
+def asks_for_index(instructions: str) -> bool:
+    return "ISSUE |" in instructions
+
+
+def read_issues(text: str) -> tuple[list[dict[str, str]], list[str]] | None:
+    """The issue index of a verdict and the problems found in it; None when there is no index."""
+    found = _ISSUE_LINE.findall(text)
+    if not found:
+        return ([], []) if _NO_ISSUES.search(text) else None
+    issues, problems, seen = [], [], set()
+    for ident, severity, place in found:
+        if ident in seen:
+            problems.append(f"issue {ident} appears more than once in the index")
+            continue
+        seen.add(ident)
+        issues.append({"id": ident, "severity": severity, "place": place.strip("` ")})
+    return issues, problems
+
 
 _WORKSPACE = (
     "- The current folder is a private copy of the user's folder. Work only inside it, or in a temporary "

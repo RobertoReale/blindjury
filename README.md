@@ -80,16 +80,35 @@ blindjury doctor claude:haiku         # does this agent really answer? (uses a l
 blindjury resume RUN                  # do what is missing
 blindjury judge RUN -j codex          # a new verdict on the same reports; the old one is kept
 blindjury judge-prompt > judge.md     # the default judge instructions, to edit and pass with --judge-prompt
+blindjury watch RUN [judge|N]         # follow one agent live: files read and written, commands, limits
 ```
 
 In your own judge instructions, `{count}` becomes the number of reports. The original prompt and the reports
 are always added for you.
+
+While a run waits, every minute it says what each agent did last, for example
+`still working: judge (12m 2s) - writes BLINDJURY_REPORT.md, 63 actions`. `watch` shows the same, one line
+per action; `--all` shows the history from the start. Both work for `claude` and `codex`, which report each
+action as it happens; `agy`, `gemini` and custom CLIs write their output only at the end.
+
+### Issue index
+
+The default judge instructions end the verdict with an index of the verified issues, one line each:
+
+```text
+ISSUE | AUTH-1 | P1 | src/auth.py
+```
+
+blindjury writes it also as `issues.json` next to `FINAL.md`, for programs that act on the verdict, and warns
+when the judge was asked for the index and did not write it. In your own judge instructions, ask for the same
+lines if you want `issues.json`.
 
 ### What you get
 
 ```text
 blindjury-runs/20261216-143000/
 ├── FINAL.md              the judge's answer
+├── issues.json           the verified issues of FINAL.md: ID, severity, place
 ├── reviewer-1/report.md  the two reports, plus the raw logs and the exact prompt sent
 ├── reviewer-2/report.md
 ├── judge/
@@ -147,6 +166,8 @@ is in its prompt: it can judge reports up to 60,000 characters in total, which a
 - Blindness is practical, not cryptographic: the agents run under the same user, and a report's style may
   hint at its author.
 - A judge can be wrong too. For decisions that matter, read the "Discarded" and "Not verified" sections.
+- On Windows, selecting with the mouse is off in the window while blindjury works: an open selection blocks
+  every program that writes to the window, and so the run. Edit > Mark in the window menu still works.
 
 ## Development
 

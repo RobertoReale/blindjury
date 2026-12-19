@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 from blindjury import agents, cli, prompts, run, workspace
+from blindjury.activity import Activity
 from blindjury.agents import AgentError, Spec
 
 FAKE = str(Path(__file__).with_name("fake_agent.py"))
@@ -21,6 +22,18 @@ FAKE = str(Path(__file__).with_name("fake_agent.py"))
 
 def fake(behaviour: str, *more: str) -> dict:
     return {"command": [sys.executable, "-X", "utf8", FAKE, behaviour, *more]}
+
+
+def agents_activity(cli_name: str, root: str, events: list[dict]) -> tuple[list[str], Activity]:
+    """The lines an Activity makes of these events, written to a log as an agent would."""
+    folder = Path(tempfile.mkdtemp(prefix="bjtest "))
+    try:
+        log = folder / "stdout.log"
+        log.write_text("".join(json.dumps(e) + "\n" for e in events) + '{"type": "unfinished', encoding="utf-8")
+        activity = Activity(cli_name, log, root)
+        return activity.update(), activity
+    finally:
+        shutil.rmtree(folder)
 
 
 class TempCase(unittest.TestCase):
@@ -199,19 +212,99 @@ class RunTests(TempCase):
         self.assertIn("+ reply: answers", screen)
         self.assertIn("x flaky:", screen)
 
-    def test_builtin_cli_found_on_path(self) -> None:
+    def install_claude(self, *behaviour: str) -> contextlib.AbstractContextManager:
+        """Put a fake `claude` on PATH, as the built-in CLI and not as a custom one."""
         folder = self.tmp / "bin dir"
-        folder.mkdir()
+        folder.mkdir(exist_ok=True)
+        words = " ".join(behaviour)
         if sys.platform == "win32":
-            (folder / "claude.cmd").write_text(f'@"{sys.executable}" "{FAKE}" claude\r\n', encoding="utf-8")
+            (folder / "claude.cmd").write_text(f'@"{sys.executable}" -X utf8 "{FAKE}" {words}\r\n', encoding="utf-8")
         else:
             script = folder / "claude"
-            script.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{FAKE}" claude\n', encoding="utf-8")
+            script.write_text(f'#!/bin/sh\nexec "{sys.executable}" -X utf8 "{FAKE}" {words}\n', encoding="utf-8")
             script.chmod(0o755)
-        with mock.patch.dict(os.environ, {"PATH": f"{folder}{os.pathsep}{os.environ['PATH']}"}):
+        return mock.patch.dict(os.environ, {"PATH": f"{folder}{os.pathsep}{os.environ['PATH']}"})
+
+    def test_builtin_cli_found_on_path(self) -> None:
+        with self.install_claude("claude"):
             code, screen = self.start("claude:opus@high", "reply")
         self.assertEqual(code, 0, screen)
         self.assertEqual(self.read("reviewer-1/report.md"), "from claude\n")
+
+    def test_the_heartbeat_says_what_each_agent_is_doing(self) -> None:
+        with self.install_claude("claude-work", "2"), mock.patch.object(run, "HEARTBEAT_SECONDS", 0.5):
+            code, screen = self.start("claude", "hang", "-w", str(self.project), "-t", "0.06")
+        self.assertEqual(code, cli.INCOMPLETE, screen)
+        beats = [line for line in screen.splitlines() if "reads data.txt" in line]
+        self.assertTrue(beats, screen)
+        # A path relative to the agent's private copy, and a count; the custom CLI keeps the plain line.
+        self.assertRegex(beats[0], r"still working: reviewer-1 \(\d+s\) - reads data\.txt, 1 action; ")
+        self.assertRegex(beats[0], r"; reviewer-2 \(\d+s\)$")
+
+    def test_watch_shows_the_actions_of_a_finished_agent(self) -> None:
+        with self.install_claude("claude-work"):
+            self.start("claude", "reply", "-w", str(self.project))
+        code, screen = self.call("watch", str(self.out))
+        self.assertEqual(code, 0, screen)
+        self.assertIn("Following reviewer-1 (claude)", screen)
+        self.assertIn("reads data.txt", screen)
+        self.assertIn("finished after", screen)
+        self.assertIn("reviewer-1: done", screen)
+        self.assertNotIn("live from", screen)
+        code, screen = self.call("watch", str(self.out), "2")
+        self.assertEqual(code, 1)
+        self.assertIn("nothing to follow", screen)
+
+    def test_watch_says_when_the_run_is_not_in_progress(self) -> None:
+        with self.install_claude("claude-work"):
+            self.start("claude", "reply", "--only", "2")
+        code, screen = self.call("watch", str(self.out), "1")
+        self.assertEqual(code, 0, screen)
+        self.assertIn("The run is not in progress", screen)
+
+    def test_leftover_folders_are_deleted_by_the_next_resume(self) -> None:
+        real = workspace.remove_tree
+
+        def locked(folder: Path, wait: float = 0) -> bool:
+            return False if folder.name.startswith("bj-") else real(folder, wait)
+
+        with mock.patch.object(run, "remove_tree", locked), mock.patch.object(run, "REMOVE_WAIT_SECONDS", 0):
+            code, screen = self.start("reply", "reply", "--only", "1")
+        self.assertEqual(code, cli.INCOMPLETE, screen)
+        left = self.state()["leftovers"]
+        self.assertEqual(len(left), 1)
+        self.assertTrue(Path(left[0]).is_dir())
+        self.assertIn("not fully deleted yet", screen)
+        self.assertIn("Temporary folders not deleted yet", screen)
+        code, screen = self.call("resume", str(self.out))
+        self.assertEqual(code, 0, screen)
+        self.assertEqual(self.state()["leftovers"], [])
+        self.assertFalse(Path(left[0]).exists())
+        self.assertEqual(list(self.tmp.glob("bj-*")), [])
+
+    def test_the_issue_index_becomes_issues_json(self) -> None:
+        self.clis["issues"] = fake("issues")
+        code, screen = self.start("reply", "reply", "-j", "issues")
+        self.assertEqual(code, 0, screen)
+        data = json.loads(self.read("issues.json"))
+        self.assertEqual(data["issues"], [
+            {"id": "APP-1", "severity": "P1", "place": "app.py"},
+            {"id": "APP-2", "severity": "P3", "place": "docs"},
+        ])
+        self.assertEqual((data["verdict"], data["judge"]), ("FINAL.md", "issues"))
+        self.assertIn("APP-1 appears more than once", screen)
+        self.assertIn("Issue index:", screen)
+        # A new verdict without an index: the old index is kept with the old verdict, and none is left.
+        code, screen = self.call("judge", str(self.out), "-j", "reply")
+        self.assertEqual(code, 0, screen)
+        self.assertTrue((self.out / "issues-1.json").exists())
+        self.assertFalse((self.out / "issues.json").exists())
+        self.assertIn("no issue index", screen)
+        self.assertIn("no issue index", self.state()["judge"]["warnings"][0])
+        # Own instructions that do not ask for an index: no warning.
+        (self.tmp / "mine.md").write_text("Pick the best one.", encoding="utf-8")
+        _, screen = self.call("judge", str(self.out), "-j", "reply", "--judge-prompt", str(self.tmp / "mine.md"))
+        self.assertNotIn("no issue index", screen)
 
 
 class WorkspaceTests(TempCase):
@@ -237,6 +330,21 @@ class WorkspaceTests(TempCase):
         (target / "object").touch()
         (target / "object").chmod(0o444)
         self.assertTrue(workspace.remove_tree(target))
+
+    def test_removal_is_tried_again_while_a_file_is_locked(self) -> None:
+        target = self.tmp / "busy"
+        target.mkdir()
+        real, calls = shutil.rmtree, []
+
+        def busy_once(path: object, **options: object) -> None:
+            calls.append(path)
+            if len(calls) > 2:  # the program holding the file has ended
+                real(path, **options)
+
+        with mock.patch.object(workspace.shutil, "rmtree", busy_once):
+            self.assertFalse(workspace.remove_tree(target))
+            self.assertTrue(workspace.remove_tree(target, wait=5))
+        self.assertEqual(len(calls), 3)
 
 
 class AgentTests(unittest.TestCase):
@@ -289,6 +397,67 @@ class AgentTests(unittest.TestCase):
     def test_denied_tools_are_reported(self) -> None:
         event = {"type": "result", "result": "x", "permission_denials": [{"tool_name": "Bash"}]}
         self.assertIn("Bash", self.answer("claude", event).warnings[0])
+
+    def test_following_claude_and_codex(self) -> None:
+        root = str(Path(tempfile.gettempdir(), "bj-x"))
+        claude = agents_activity("claude", root, [
+            {"type": "system", "subtype": "init", "cwd": root, "model": "opus"},
+            {"type": "assistant", "message": {"content": [
+                {"type": "text", "text": "Looking."},
+                {"type": "tool_use", "id": "1", "name": "Write", "input": {"file_path": str(Path(root, "R.md"))}},
+                {"type": "tool_use", "id": "2", "name": "Bash", "input": {"command": "pytest", "description": "tests"}},
+            ]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "2", "is_error": True,
+                                                       "content": [{"type": "text", "text": "boom"}]}]}},
+            {"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "rateLimitType": "five_hour"}},
+        ])
+        lines, activity = claude
+        self.assertEqual(lines[:4], ["session started, model opus", 'says "Looking."', "writes R.md", "runs pytest (tests)"])
+        self.assertEqual(lines[4], "! failed (runs pytest (tests)): boom")
+        self.assertIn("usage limit: rejected", lines[5])
+        self.assertEqual(activity.actions, 2)
+        codex_lines, codex = agents_activity("codex", root, [
+            {"type": "item.started", "item": {"id": "a", "type": "command_execution", "command": "ls"}},
+            {"type": "item.completed", "item": {"id": "a", "type": "command_execution", "command": "ls", "exit_code": 2}},
+            {"type": "item.completed", "item": {"id": "b", "type": "file_change",
+                                                "changes": [{"path": str(Path(root, "x.py")), "kind": "add"}]}},
+            {"type": "turn.completed"},
+        ])
+        self.assertEqual(codex_lines, ["runs ls", "! exit code 2: ls", "creates x.py", "finished"])
+        self.assertEqual(codex.actions, 2)
+        self.assertTrue(codex.finished)
+        self.assertEqual(codex.summary(), "creates x.py, 2 actions")
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows consoles only")
+    def test_quick_edit_is_turned_off_and_back_on(self) -> None:
+        from blindjury import console
+
+        calls = []
+
+        class Kernel32:
+            GetStdHandle = staticmethod(lambda which: 7)
+            SetConsoleMode = staticmethod(lambda handle, mode: calls.append(mode) or True)
+
+            @staticmethod
+            def GetConsoleMode(handle: int, pointer: object) -> bool:
+                pointer._obj.value = 0x01F7  # what a new console window has: QuickEdit on
+                return True
+
+        with mock.patch.object(console, "_kernel32", return_value=Kernel32), console.no_quick_edit():
+            self.assertEqual(calls, [(0x01F7 & ~0x0040) | 0x0080])
+        self.assertEqual(calls[1], 0x01F7 | 0x0080)
+
+    def test_reading_the_issue_index(self) -> None:
+        text = "x\n| ISSUE | `A-1` | P0 | `src/a b.py` |\n> ISSUE | A-2 | P9 | bad\n  * ISSUE |B-1|P2|both\n"
+        issues, problems = prompts.read_issues(text)
+        self.assertEqual([(i["id"], i["severity"], i["place"]) for i in issues],
+                         [("A-1", "P0", "src/a b.py"), ("B-1", "P2", "both")])
+        self.assertEqual(problems, [])
+        self.assertEqual(prompts.read_issues("## Issue index\n\nISSUE | none\n"), ([], []))
+        self.assertIsNone(prompts.read_issues("no index here; ISSUE | X | P1 | y is not at a line start"))
+        self.assertTrue(prompts.asks_for_index(prompts.DEFAULT_JUDGE_PROMPT))
+        # The instructions themselves are not an index.
+        self.assertIsNone(prompts.read_issues(prompts.DEFAULT_JUDGE_PROMPT))
 
     def test_long_reports_are_never_shortened(self) -> None:
         reports = {"A": "x" * prompts.INLINE_LIMIT, "B": "y"}

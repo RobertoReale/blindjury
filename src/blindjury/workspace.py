@@ -7,6 +7,7 @@ import shutil
 import stat
 import sys
 import tempfile
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -81,8 +82,12 @@ def new_private_dir() -> Path:
     return Path(tempfile.mkdtemp(prefix="bj-"))
 
 
-def remove_tree(folder: Path) -> bool:
-    """Delete a folder, read-only files included (git objects are read-only on Windows)."""
+def remove_tree(folder: Path, wait: float = 0) -> bool:
+    """Delete a folder, read-only files included (git objects are read-only on Windows).
+
+    On Windows a file stays locked while a program has it open, and a process an agent left behind
+    can hold one for a few seconds after the agent ended: `wait` keeps trying for that long.
+    """
 
     def retry(function: Callable[..., Any], path: str, _error: object) -> None:
         try:
@@ -91,8 +96,14 @@ def remove_tree(folder: Path) -> bool:
         except OSError:
             pass
 
-    if sys.version_info >= (3, 12):
-        shutil.rmtree(folder, onexc=retry)
-    else:
-        shutil.rmtree(folder, onerror=retry)
-    return not folder.exists()
+    deadline = time.monotonic() + wait
+    while True:
+        if sys.version_info >= (3, 12):
+            shutil.rmtree(folder, onexc=retry)
+        else:
+            shutil.rmtree(folder, onerror=retry)
+        if not folder.exists():
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.5)

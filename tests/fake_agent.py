@@ -41,3 +41,13 @@ elif behaviour == "hang":
 elif behaviour == "claude":
     print(json.dumps({"type": "system"}))
     print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "from claude"}))
+elif behaviour == "claude-work":
+    # Says what it does as it goes, like Claude Code with --output-format stream-json.
+    target = str(Path("data.txt").resolve())
+    print(json.dumps({"type": "system", "subtype": "init", "cwd": str(Path.cwd()), "model": "fake"}), flush=True)
+    tool = {"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": target}}
+    print(json.dumps({"type": "assistant", "message": {"content": [tool]}}), flush=True)
+    time.sleep(float(sys.argv[2]) if len(sys.argv) > 2 else 0)
+    print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "from claude"}))
+elif behaviour == "issues":
+    print("Verdict.\n\n## Issue index\n\nISSUE | APP-1 | P1 | `app.py`\n- ISSUE | APP-2 | P3 | docs\nISSUE | APP-1 | P2 | x")

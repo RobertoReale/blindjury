@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from blindjury import __version__
+from blindjury.activity import FOLLOWED, Activity
 from blindjury.agents import (
     BUILTIN,
     SUGGESTED_MODELS,
@@ -22,12 +23,15 @@ from blindjury.agents import (
     load_config,
     read_answer,
 )
+from blindjury.console import no_quick_edit
 from blindjury.process import Process
 from blindjury.prompts import DEFAULT_JUDGE_PROMPT
-from blindjury.run import DONE, Run
+from blindjury.run import DONE, PENDING, RUNNING, Run, Step
 from blindjury.workspace import new_private_dir, remove_tree
 
 INCOMPLETE = 3
+WATCH_HISTORY = 25  # lines of history `watch` shows before following, without --all
+WATCH_SECONDS = 1.0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -86,7 +90,14 @@ def _parser() -> argparse.ArgumentParser:
     judge.add_argument("--judge-prompt", metavar="FILE", help="new instructions (default: those of the run)")
     judge.set_defaults(action=_rejudge)
 
-    show = commands.add_parser("judge-prompt", help="print the default instructions for the judge, to edit them")
+    watch = commands.add_parser("watch", help="follow what an agent of a run is doing, one line per action")
+    watch.add_argument("folder", type=Path)
+    watch.add_argument("step", nargs="?", metavar="STEP",
+                       help="judge, reviewer-N or N (default: the agent that wrote last)")
+    watch.add_argument("--all", action="store_true", help="show the whole history, not only the end")
+    watch.set_defaults(action=_watch)
+
+    show = commands.add_parser("judge-prompt",help="print the default instructions for the judge, to edit them")
     show.set_defaults(action=lambda _args, _custom: print(DEFAULT_JUDGE_PROMPT, end="") or 0)
 
     doctor = commands.add_parser("doctor", help="check which CLIs are installed and which agents answer")
@@ -179,7 +190,8 @@ def _execute(run: Run, only: set[int] | None) -> int:
         print("! Full access: the agents run commands on this computer without asking. They work on copies, "
               "but a copy is not a sandbox.")
     try:
-        complete = run.execute(only)
+        with no_quick_edit():
+            complete = run.execute(only)
     except KeyboardInterrupt:
         print(f'\nInterrupted. Continue with: blindjury resume "{run.folder}"', file=sys.stderr)
         return 130
@@ -192,9 +204,87 @@ def _execute(run: Run, only: set[int] | None) -> int:
         return INCOMPLETE
     if run.state.judge:
         print(f"Final answer: {run.final_path}")
+        if run.issues_path.exists():
+            print(f"Issue index:  {run.issues_path}")
     else:
         print(f'No judge. To add one: blindjury judge "{run.folder}" -j AGENT')
     return 0
+
+
+def _followable(step: Step, custom: Custom) -> bool:
+    cli_name = Spec.parse(step.spec).cli
+    return cli_name in FOLLOWED and cli_name not in custom
+
+
+def _pick_step(run: Run, wanted: str | None, custom: Custom) -> Step:
+    steps = [*run.state.reviewers, *([run.state.judge] if run.state.judge else [])]
+    if wanted:
+        name = f"reviewer-{wanted}" if wanted.isdigit() else wanted
+        for step in steps:
+            if step.name == name:
+                if not _followable(step, custom):
+                    raise AgentError(f"{step.name} ({step.spec}) writes its output only at the end: "
+                                     "there is nothing to follow")
+                return step
+        raise AgentError(f"no step '{wanted}' in this run. Steps: {', '.join(s.name for s in steps)}")
+
+    def written(step: Step) -> float:
+        try:
+            return (run.folder / step.name / "stdout.log").stat().st_mtime
+        except OSError:
+            return 0
+
+    candidates = [s for s in steps if _followable(s, custom)]
+    if not candidates:
+        raise AgentError("no agent of this run writes what it does as it works (only claude and codex do)")
+    running = [s for s in candidates if s.status == RUNNING]
+    return max(running or candidates, key=written)
+
+
+def _watch(args: argparse.Namespace, custom: Custom) -> int:
+    folder = args.folder.expanduser().resolve()
+    run = Run.load(folder, custom)
+    step = _pick_step(run, args.step, custom)
+    activity = Activity(Spec.parse(step.spec).cli, folder / step.name / "stdout.log", step.workdir)
+    print(f"Following {step.name} ({step.spec}). Ctrl+C stops following; the run goes on.\n")
+    history = activity.update()
+    shown = history if args.all else history[-WATCH_HISTORY:]
+    if len(shown) < len(history):
+        print("  ...")
+    for line in shown:
+        print(f"  {line}")
+    if run.in_progress():
+        print(f"\n--- live from {datetime.now():%H:%M} ---")
+    waiting_said = False
+    try:
+        with no_quick_edit():
+            while True:
+                for line in activity.update():
+                    print(f"{datetime.now():%H:%M} {line}")
+                try:
+                    status = Run.load(folder, custom).state
+                except (AgentError, OSError):  # Windows: run.json is being replaced right now
+                    time.sleep(WATCH_SECONDS)
+                    continue
+                current = next((s for s in [*status.reviewers, status.judge] if s and s.name == step.name), step)
+                alive = run.in_progress()
+                if current.status == RUNNING and alive:
+                    pass
+                elif current.status == PENDING and alive:
+                    if not waiting_said:
+                        print(f"  {step.name} has not started yet: waiting for it.")
+                        waiting_said = True
+                else:
+                    for line in activity.update():
+                        print(f"{datetime.now():%H:%M} {line}")
+                    if current.status in (RUNNING, PENDING):
+                        print(f'The run is not in progress. Continue it with: blindjury resume "{folder}"')
+                    else:
+                        print(f"{step.name}: {current.status}" + (f" ({current.error})" if current.error else ""))
+                    return 0
+                time.sleep(WATCH_SECONDS)
+    except KeyboardInterrupt:
+        return 0
 
 
 def _doctor(args: argparse.Namespace, custom: Custom) -> int:

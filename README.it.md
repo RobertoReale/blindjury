@@ -81,16 +81,35 @@ blindjury doctor claude:haiku         # questo agente risponde davvero? (consuma
 blindjury resume CARTELLA             # completa ciò che manca
 blindjury judge CARTELLA -j codex     # un nuovo verdetto sugli stessi report; il vecchio resta
 blindjury judge-prompt > giudice.md   # le istruzioni predefinite del giudice, da modificare e passare con --judge-prompt
+blindjury watch CARTELLA [judge|N]    # segui un agente in diretta: file letti e scritti, comandi, limiti
 ```
 
 Nelle tue istruzioni per il giudice, `{count}` diventa il numero dei report. Il prompt originale e i report
 vengono aggiunti sempre in automatico.
+
+Mentre aspetta, ogni minuto blindjury dice che cosa ha fatto per ultimo ogni agente, per esempio
+`still working: judge (12m 2s) - writes BLINDJURY_REPORT.md, 63 actions`. `watch` mostra lo stesso, una riga
+per azione; `--all` mostra la storia dall'inizio. Funzionano con `claude` e `codex`, che riportano ogni azione
+mentre la fanno; `agy`, `gemini` e i programmi personalizzati scrivono il loro output solo alla fine.
+
+### Indice dei difetti
+
+Le istruzioni predefinite del giudice chiudono il verdetto con un indice dei difetti verificati, uno per riga:
+
+```text
+ISSUE | AUTH-1 | P1 | src/auth.py
+```
+
+blindjury lo scrive anche come `issues.json` accanto a `FINAL.md`, per i programmi che lavorano sul verdetto,
+e avvisa se il giudice doveva scrivere l'indice e non l'ha fatto. Nelle tue istruzioni per il giudice chiedi le
+stesse righe, se vuoi `issues.json`.
 
 ### Che cosa ottieni
 
 ```text
 blindjury-runs/20261216-143000/
 ├── FINAL.md              la risposta del giudice
+├── issues.json           i difetti verificati di FINAL.md: ID, gravità, posizione
 ├── reviewer-1/report.md  i due report, con i log completi e il prompt esatto inviato
 ├── reviewer-2/report.md
 ├── judge/
@@ -152,6 +171,9 @@ inclusi nel prompt.
   far intuire l'autore.
 - Anche il giudice può sbagliare. Per le decisioni importanti leggi le sezioni su ciò che ha scartato e ciò
   che non ha verificato.
+- Su Windows, mentre blindjury lavora, la selezione col mouse nella finestra è disattivata: una selezione
+  aperta blocca ogni programma che scrive nella finestra, e quindi l'esecuzione. Modifica > Seleziona nel menu
+  della finestra funziona ancora.
 
 ## Sviluppo
 
