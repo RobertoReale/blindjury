@@ -104,6 +104,24 @@ blindjury lo scrive anche come `issues.json` accanto a `FINAL.md`, per i program
 e avvisa se il giudice doveva scrivere l'indice e non l'ha fatto. Nelle tue istruzioni per il giudice chiedi le
 stesse righe, se vuoi `issues.json`.
 
+### Dall'audit alle correzioni
+
+blindjury trova i difetti e non modifica nulla. A correggerli può pensare
+[phasekit](https://github.com/RobertoReale/phasekit): trasforma `issues.json` in un piano e lo esegue un task e
+un commit alla volta, con i tuoi test verdi prima di ogni merge. In un progetto che ha già il suo `phasekit.json`
+(`phasekit init`, con i gate impostati) e nessuna modifica in sospeso:
+
+```bash
+blindjury run -r claude:opus -r codex -j claude:opus -p audit.md -w . -a full -o ../audit
+phasekit draft -File ../audit/issues.json
+# leggi PLAN.md, poi fai il commit dei file che ti indica
+phasekit auto -Detach
+```
+
+Tieni la cartella dell'audit fuori dal progetto, come qui: `phasekit draft` non parte se ci sono altri file da
+committare. Leggi il piano prima di `auto`: anche un giudice può sbagliare, e questo è il momento in cui costa
+meno accorgersene.
+
 ### Che cosa ottieni
 
 ```text

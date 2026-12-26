@@ -103,6 +103,22 @@ blindjury writes it also as `issues.json` next to `FINAL.md`, for programs that 
 when the judge was asked for the index and did not write it. In your own judge instructions, ask for the same
 lines if you want `issues.json`.
 
+### From the audit to the fixes
+
+blindjury finds the issues and changes nothing. [phasekit](https://github.com/RobertoReale/phasekit) can fix
+them: it turns `issues.json` into a plan, then runs it one task and one commit at a time, with your tests green
+before every merge. In a project that has its `phasekit.json` (`phasekit init`, the gates set) and a clean tree:
+
+```bash
+blindjury run -r claude:opus -r codex -j claude:opus -p audit.md -w . -a full -o ../audit
+phasekit draft -File ../audit/issues.json
+# read PLAN.md, then commit the files it names
+phasekit auto -Detach
+```
+
+Keep the run folder outside the project, as here: `phasekit draft` wants a clean tree. Read the plan before
+`auto`: a judge can be wrong, and this is the cheapest place to notice.
+
 ### What you get
 
 ```text
